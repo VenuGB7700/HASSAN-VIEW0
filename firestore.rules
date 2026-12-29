@@ -1,0 +1,286 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Global Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwnerUser(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'OWNER')
+      );
+    }
+
+    function isActiveMember() {
+      return isAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true
+      );
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUser(data) {
+      return data.keys().hasAll(['id', 'name', 'email', 'role', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'email', 'role', 'active', 'avatarUrl', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 120
+        && data.role in ['OWNER', 'TEAM_MEMBER']
+        && data.active is bool
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500))
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateUserInfo(data) {
+      return data.keys().hasAll(['contactNumber', 'updatedAt'])
+        && data.keys().hasOnly(['contactNumber', 'updatedAt'])
+        && data.contactNumber is string && data.contactNumber.size() <= 30
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPromotion(data) {
+      return data.keys().hasAll(['id', 'shopName', 'promotionDate', 'promotionTime', 'promotionAmount', 'amountReceived', 'amountPending', 'paymentStatus', 'promotionStatus', 'videoStatus', 'assignedMemberId', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'shopName', 'promotionDate', 'promotionTime', 'duration', 'promotionAmount', 'amountReceived', 'amountPending', 'paymentStatus', 'promotionStatus', 'videoStatus', 'assignedMemberId', 'assignedMemberName', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 120
+        && data.promotionDate is string && data.promotionDate.size() == 10 && data.promotionDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.promotionTime is string && data.promotionTime.size() == 5 && data.promotionTime.matches('^\\d{2}:\\d{2}$')
+        && (!('duration' in data) || (data.duration is string && data.duration.size() <= 50))
+        && data.promotionAmount is number && data.promotionAmount >= 0 && data.promotionAmount <= 100000000
+        && data.amountReceived is number && data.amountReceived >= 0 && data.amountReceived <= data.promotionAmount
+        && data.amountPending is number && data.amountPending >= 0 && data.amountPending <= data.promotionAmount
+        && data.paymentStatus in ['Received', 'Pending', 'Partially Received']
+        && data.promotionStatus in ['Scheduled', 'In Progress', 'Completed', 'Cancelled', 'Rescheduled']
+        && data.videoStatus in ['Not Uploaded', 'Uploaded', 'Pending Review', 'Approved', 'Rejected']
+        && data.assignedMemberId is string && data.assignedMemberId.size() <= 128
+        && (!('assignedMemberName' in data) || (data.assignedMemberName is string && data.assignedMemberName.size() <= 100))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll(['id', 'promotionId', 'amount', 'paymentDate', 'paymentTime', 'recordedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'promotionId', 'shopName', 'amount', 'paymentDate', 'paymentTime', 'method', 'note', 'recordedBy', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.promotionId is string && data.promotionId.size() <= 128 && data.promotionId.matches('^[a-zA-Z0-9_\\-]+$')
+        && (!('shopName' in data) || (data.shopName is string && data.shopName.size() <= 120))
+        && data.amount is number && data.amount > 0 && data.amount <= 100000000
+        && data.paymentDate is string && data.paymentDate.size() == 10 && data.paymentDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.paymentTime is string && data.paymentTime.size() == 5 && data.paymentTime.matches('^\\d{2}:\\d{2}$')
+        && (!('method' in data) || (data.method is string && data.method.size() <= 40))
+        && (!('note' in data) || (data.note is string && data.note.size() <= 500))
+        && data.recordedBy is string && data.recordedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVideo(data) {
+      return data.keys().hasAll(['id', 'promotionId', 'fileName', 'mimeType', 'fileSize', 'streamUrl', 'submissionDate', 'assignedMemberId', 'status', 'uploadedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'promotionId', 'shopName', 'promotionDate', 'fileName', 'mimeType', 'fileSize', 'streamUrl', 'description', 'submissionDate', 'assignedMemberId', 'status', 'reviewFeedback', 'uploadedBy', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.promotionId is string && data.promotionId.size() <= 128 && data.promotionId.matches('^[a-zA-Z0-9_\\-]+$')
+        && (!('shopName' in data) || (data.shopName is string && data.shopName.size() <= 120))
+        && (!('promotionDate' in data) || (data.promotionDate is string && data.promotionDate.size() == 10))
+        && data.fileName is string && data.fileName.size() <= 200
+        && data.mimeType is string && data.mimeType.size() <= 80
+        && data.fileSize is number && data.fileSize > 0 && data.fileSize <= 157286400
+        && data.streamUrl is string && data.streamUrl.size() <= 500
+        && (!('description' in data) || (data.description is string && data.description.size() <= 1000))
+        && data.submissionDate is string && data.submissionDate.size() == 10
+        && data.assignedMemberId is string && data.assignedMemberId.size() <= 128
+        && data.status in ['Not Uploaded', 'Pending Review', 'Approved', 'Rejected']
+        && (!('reviewFeedback' in data) || (data.reviewFeedback is string && data.reviewFeedback.size() <= 500))
+        && data.uploadedBy is string && data.uploadedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'type', 'title', 'message', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'type', 'title', 'message', 'relatedId', 'createdBy', 'createdAt'])
+        && data.id is string && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.type is string && data.type.size() <= 40
+        && data.title is string && data.title.size() <= 120
+        && data.message is string && data.message.size() <= 500
+        && (!('relatedId' in data) || (data.relatedId is string && data.relatedId.size() <= 128))
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['id', 'action', 'entityType', 'summary', 'actorId', 'actorName', 'createdAt'])
+        && data.keys().hasOnly(['id', 'action', 'entityType', 'summary', 'actorId', 'actorName', 'createdAt'])
+        && data.id is string && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.action is string && data.action.size() <= 60
+        && data.entityType in ['auth', 'promotion', 'payment', 'video', 'team', 'settings', 'backup']
+        && data.summary is string && data.summary.size() <= 400
+        && data.actorId is string && data.actorId.size() <= 128
+        && data.actorName is string && data.actorName.size() <= 100
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll(['id', 'businessName', 'ownerName', 'logoUrl', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'businessName', 'ownerName', 'logoUrl', 'currencySymbol', 'defaultDuration', 'updatedBy', 'updatedAt'])
+        && data.id is string && data.id.size() <= 40
+        && data.businessName is string && data.businessName.size() <= 100
+        && data.ownerName is string && data.ownerName.size() <= 100
+        && data.logoUrl is string && data.logoUrl.size() <= 500
+        && (!('currencySymbol' in data) || (data.currencySymbol is string && data.currencySymbol.size() <= 10))
+        && (!('defaultDuration' in data) || (data.defaultDuration is string && data.defaultDuration.size() <= 40))
+        && data.updatedBy is string && data.updatedBy.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    // 4. Collection Rules
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isOwnerUser(adminId);
+      allow list, write: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwnerUser(userId) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.id == request.auth.uid);
+      allow create: if isValidId(userId) && isValidUser(incoming()) && isAdmin()
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isValidUser(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isOwnerUser(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'avatarUrl', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+
+      // PII Isolation subcollection
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwnerUser(userId) || isAdmin());
+        allow list: if false;
+        allow create, update: if isValidId(userId) && isValidId(docId)
+          && isValidPrivateUserInfo(incoming())
+          && incoming().updatedAt == request.time
+          && (isOwnerUser(userId) || isAdmin());
+        allow delete: if isValidId(userId) && isValidId(docId) && isAdmin();
+      }
+    }
+
+    match /promotions/{promotionId} {
+      allow get: if isValidId(promotionId) && (isAdmin() || (isSignedIn() && (existing().assignedMemberId == request.auth.uid || existing().createdBy == request.auth.uid)));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.assignedMemberId == request.auth.uid);
+      allow create: if isValidId(promotionId) && isValidPromotion(incoming()) && isActiveMember()
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(promotionId) && isValidPromotion(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isActiveMember()
+            && !(existing().promotionStatus in ['Completed', 'Cancelled'])
+            && existing().assignedMemberId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['promotionDate', 'promotionTime', 'promotionStatus', 'videoStatus', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(promotionId) && isAdmin();
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && (isAdmin() || (isSignedIn() && existing().recordedBy == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.recordedBy == request.auth.uid);
+      allow create: if isValidId(paymentId) && isValidPayment(incoming()) && isActiveMember()
+        && incoming().recordedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/promotions/$(incoming().promotionId));
+      allow update: if isValidId(paymentId) && isValidPayment(incoming()) && isAdmin()
+        && incoming().createdAt == existing().createdAt
+        && incoming().promotionId == existing().promotionId
+        && incoming().recordedBy == existing().recordedBy
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(paymentId) && isAdmin();
+    }
+
+    match /videos/{videoId} {
+      allow get: if isValidId(videoId) && (isAdmin() || (isSignedIn() && (existing().uploadedBy == request.auth.uid || existing().assignedMemberId == request.auth.uid)));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.assignedMemberId == request.auth.uid);
+      allow create: if isValidId(videoId) && isValidVideo(incoming()) && isActiveMember()
+        && incoming().uploadedBy == request.auth.uid
+        && incoming().status == 'Pending Review'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/promotions/$(incoming().promotionId));
+      allow update: if isValidId(videoId) && isValidVideo(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().promotionId == existing().promotionId
+        && incoming().uploadedBy == existing().uploadedBy
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewFeedback', 'updatedAt'])
+        );
+      allow delete: if isValidId(videoId) && isAdmin();
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (isAdmin() || (isSignedIn() && existing().createdBy == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.createdBy == request.auth.uid);
+      allow create: if isValidId(notificationId) && isValidNotification(incoming()) && isActiveMember()
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if isValidId(notificationId) && isAdmin();
+    }
+
+    match /activity_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isValidActivityLog(incoming()) && isActiveMember()
+        && incoming().actorId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && isActiveMember();
+      allow list: if false;
+      allow create, update: if isValidId(settingId) && isValidSettings(incoming()) && isAdmin()
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "HASSAN VIEW",
+  "description": "Premium promotion, payment, video review, and team management platform for DHARANI H G and the HASSAN VIEW team.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
